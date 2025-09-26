@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sast-ai-check.fullname" . }}
+  labels:
+    {{- include "sast-ai-check.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "sast-ai-check.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sast-ai-check.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "sast-ai-check.serviceAccountName" . }}
+      securityContext:
+        fsGroup: {{ .Values.securityContext.fsGroup }}
+      containers:
+        - name: {{ .Chart.Name }}
+          securityContext:
+            runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
+            runAsUser: {{ .Values.securityContext.runAsUser }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          command:
+            - sh
+            - -c
+            - |
+              # Start Django web server in background
+              python manage.py runserver 0.0.0.0:8000 &
+              # Start scan watcher in foreground
+              python manage.py watch_scan_events --poll-interval {{ .Values.config.pollInterval }}
+          env:
+            - name: OSH_HUB_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "sast-ai-check.fullname" . }}-config
+                  key: osh-hub-url
+            - name: BATCH_SIZE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "sast-ai-check.fullname" . }}-config
+                  key: batch-size
+            - name: MINIMUM_SCAN_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "sast-ai-check.fullname" . }}-config
+                  key: minimum-scan-id
+            - name: LOG_LEVEL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "sast-ai-check.fullname" . }}-config
+                  key: log-level
+            - name: SECRET_KEY
+              value: "dummy-secret-key-not-used-for-web-features"
+            - name: DEBUG
+              value: "False"
+            - name: DJANGO_SETTINGS_MODULE
+              value: "sast_ai_check.settings"
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "sast-ai-check.fullname" . }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}

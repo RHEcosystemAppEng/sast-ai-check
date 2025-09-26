@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}SAST AI Check - Scan Monitor{% endblock %}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: {
+                            50: '#f0f9ff',
+                            100: '#e0f2fe',
+                            200: '#bae6fd',
+                            300: '#7dd3fc',
+                            400: '#38bdf8',
+                            500: '#0ea5e9',
+                            600: '#0284c7',
+                            700: '#0369a1',
+                            800: '#075985',
+                            900: '#0c4a6e'
+                        },
+                        success: {
+                            50: '#f0fdf4',
+                            100: '#dcfce7',
+                            200: '#bbf7d0',
+                            600: '#16a34a',
+                            700: '#15803d'
+                        },
+                        warning: {
+                            50: '#fffbeb',
+                            100: '#fef3c7',
+                            200: '#fde68a',
+                            600: '#d97706',
+                            700: '#b45309'
+                        },
+                        error: {
+                            50: '#fef2f2',
+                            100: '#fee2e2',
+                            200: '#fecaca',
+                            600: '#dc2626',
+                            700: '#b91c1c'
+                        },
+                        neutral: {
+                            50: '#fafafa',
+                            100: '#f5f5f5',
+                            200: '#e5e5e5',
+                            300: '#d4d4d4',
+                            400: '#a3a3a3',
+                            500: '#737373',
+                            600: '#525252',
+                            700: '#404040',
+                            800: '#262626',
+                            900: '#171717'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        @keyframes slideIn {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        .slide-in { animation: slideIn 0.3s ease-out; }
+        .clickable-card.active {
+            @apply ring-2 ring-primary-500 border-primary-500 bg-primary-50;
+        }
+    </style>
+</head>
+<body class="bg-neutral-50 font-sans">
+    <div class="min-h-screen">
+        <!-- Header -->
+        <header class="bg-gradient-to-r from-primary-500 to-primary-600 shadow-lg">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+                <div class="text-center text-white">
+                    <h1 class="text-3xl font-bold tracking-tight">SAST AI Check</h1>
+                    <p class="mt-2 text-primary-100">OpenScanHub Monitor - Real-time scan progress tracking</p>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+            {% block content %}
+            {% endblock %}
+        </main>
+    </div>
+
+    <script>
+        // WebSocket connection for real-time updates
+        let websocket = null;
+        let reconnectAttempts = 0;
+        const maxReconnectAttempts = 5;
+        let currentFilter = 'all'; // Track current table filter
+
+        function connectWebSocket() {
+            try {
+                const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+                const wsUrl = `${protocol}//${window.location.host}/ws/scan-updates/`;
+
+                websocket = new WebSocket(wsUrl);
+
+                websocket.onopen = function(event) {
+                    console.log('✅ WebSocket connected to:', wsUrl);
+                    reconnectAttempts = 0;
+
+                    // Show connection status
+                    showConnectionStatus('connected');
+
+                    // Request initial stats
+                    websocket.send(JSON.stringify({type: 'get_stats'}));
+                };
+
+                websocket.onmessage = function(event) {
+                    console.log('🔄 RAW WebSocket event received:', event);
+                    console.log('🔄 RAW WebSocket data:', event.data);
+                    try {
+                        const message = JSON.parse(event.data);
+                        console.log('📨 WebSocket message parsed:', message);
+
+                        if (message.type === 'pong') {
+                            console.log('🏓 Received pong from server:', message.data);
+                            showNotification('🏓 WebSocket connection is working!', 'success');
+                            return;
+                        }
+
+                        if (message.type === 'stats_update' || message.type === 'new_scan' ||
+                            message.type === 'scan_failed' || message.type === 'retry_success' ||
+                            message.type === 'counter_update' || message.type === 'test_message' ||
+                            message.type === 'group_test') {
+
+                            console.log('📊 Updating stats with:', message.data.stats || message.data);
+                            updateStats(message.data.stats || message.data);
+
+                            // Show notification for different message types
+                            if (message.type === 'new_scan') {
+                                showNotification(`New scan processed: ${message.data.scan_id} (${message.data.component})`);
+                                // Refresh table data when new scan is added
+                                refreshTableData();
+                            } else if (message.type === 'scan_failed') {
+                                showNotification(`Scan ${message.data.scan_id} failed: ${message.data.error_message}`, 'error');
+                            } else if (message.type === 'retry_success') {
+                                showNotification(`Scan ${message.data.scan_id} retry successful`, 'success');
+                                // Refresh table data when scan state changes
+                                refreshTableData();
+                            } else if (message.type === 'counter_update') {
+                                showNotification(`Counter updated: ${message.data.test_counter}`, 'success');
+                            } else if (message.type === 'test_message') {
+                                showNotification(`🧪 Test: ${message.data.message}`, 'info');
+                            }
+                        }
+                    } catch (e) {
+                        console.error('❌ Error parsing WebSocket message:', e);
+                        console.error('Raw message:', event.data);
+                    }
+                };
+
+                websocket.onclose = function(event) {
+                    console.log('❌ WebSocket disconnected');
+                    showConnectionStatus('disconnected');
+
+                    // Attempt to reconnect
+                    if (reconnectAttempts < maxReconnectAttempts) {
+                        reconnectAttempts++;
+                        console.log(`🔄 Attempting to reconnect... (${reconnectAttempts}/${maxReconnectAttempts})`);
+                        setTimeout(connectWebSocket, 2000 * reconnectAttempts);
+                    } else {
+                        console.log('❌ Max reconnection attempts reached. Falling back to polling.');
+                        showConnectionStatus('failed');
+                        startPolling();
+                    }
+                };
+
+                websocket.onerror = function(error) {
+                    console.error('WebSocket error:', error);
+                };
+
+            } catch (error) {
+                console.error('Failed to create WebSocket connection:', error);
+                showConnectionStatus('failed');
+                startPolling();
+            }
+        }
+
+        function updateStats(data) {
+            console.log('🔄 updateStats called with:', data);
+
+            const elements = {
+                'total-scans': data.total_scans,
+                'completed-scans': data.completed_scans,
+                'failed-scans': data.failed_scans,
+                'in-progress-scans': data.in_progress_scans,
+                'pending-retries': data.pending_retries,
+                'max-retries-exceeded': data.max_retries_exceeded,
+                'last-processed-id': data.last_processed_id
+            };
+
+            for (const [elementId, value] of Object.entries(elements)) {
+                if (value !== undefined) {
+                    const element = document.getElementById(elementId);
+                    if (element) {
+                        console.log(`📊 Updating ${elementId}: ${element.textContent} -> ${value}`);
+                        element.textContent = value;
+                    } else {
+                        console.error(`❌ Element not found: ${elementId}`);
+                    }
+                }
+            }
+        }
+
+        function showConnectionStatus(status) {
+            // Create or update connection status indicator
+            let statusEl = document.getElementById('connection-status');
+            if (!statusEl) {
+                statusEl = document.createElement('div');
+                statusEl.id = 'connection-status';
+                statusEl.className = 'fixed top-4 right-4 px-3 py-2 rounded-md text-xs font-medium z-50 transition-all duration-200';
+                document.body.appendChild(statusEl);
+            }
+
+            // Remove all status classes
+            statusEl.className = 'fixed top-4 right-4 px-3 py-2 rounded-md text-xs font-medium z-50 transition-all duration-200';
+
+            switch (status) {
+                case 'connected':
+                    statusEl.textContent = '🟢 Live Updates';
+                    statusEl.className += ' bg-success-100 text-success-700 border border-success-200';
+                    break;
+                case 'disconnected':
+                    statusEl.textContent = '🟡 Reconnecting...';
+                    statusEl.className += ' bg-warning-100 text-warning-700 border border-warning-200';
+                    break;
+                case 'failed':
+                    statusEl.textContent = '🔴 Polling Mode';
+                    statusEl.className += ' bg-error-100 text-error-700 border border-error-200';
+                    break;
+            }
+        }
+
+        function showNotification(message, type = 'info') {
+            // Create notification element
+            const notification = document.createElement('div');
+            notification.className = 'fixed top-16 right-4 px-4 py-3 rounded-lg text-sm z-50 max-w-sm break-words slide-in shadow-lg border';
+
+            switch (type) {
+                case 'success':
+                    notification.className += ' bg-success-50 text-success-700 border-success-200';
+                    break;
+                case 'error':
+                    notification.className += ' bg-error-50 text-error-700 border-error-200';
+                    break;
+                default:
+                    notification.className += ' bg-primary-50 text-primary-700 border-primary-200';
+            }
+
+            notification.textContent = message;
+            document.body.appendChild(notification);
+
+            // Auto-remove after 5 seconds
+            setTimeout(() => {
+                if (notification.parentNode) {
+                    notification.remove();
+                }
+            }, 5000);
+        }
+
+        function refreshTableData() {
+            console.log('🔄 Refreshing table data...');
+
+            // Get current URL parameters to preserve pagination and view settings
+            const currentUrl = new URL(window.location);
+            const params = currentUrl.searchParams;
+
+            // Fetch updated page content
+            fetch(currentUrl.pathname + '?' + params.toString())
+                .then(response => response.text())
+                .then(html => {
+                    // Parse the response HTML
+                    const parser = new DOMParser();
+                    const doc = parser.parseFromString(html, 'text/html');
+
+                    // Find the table in the new content
+                    const newTable = doc.querySelector('table');
+                    const newPagination = doc.querySelector('.pagination');
+                    const newShowingText = doc.querySelector('div[style*="text-align: center"][style*="margin-top: 10px"]');
+
+                    // Update table if it exists
+                    if (newTable) {
+                        const currentTable = document.querySelector('table');
+                        if (currentTable) {
+                            currentTable.parentNode.replaceChild(newTable, currentTable);
+                            console.log('✅ Table data refreshed');
+                        }
+                    }
+
+                    // Update pagination if it exists
+                    if (newPagination) {
+                        const currentPagination = document.querySelector('.pagination');
+                        if (currentPagination) {
+                            currentPagination.parentNode.replaceChild(newPagination, currentPagination);
+                        }
+                    }
+
+                    // Update "showing X to Y of Z" text if it exists
+                    if (newShowingText) {
+                        const currentShowingText = document.querySelector('div[style*="text-align: center"][style*="margin-top: 10px"]');
+                        if (currentShowingText) {
+                            currentShowingText.parentNode.replaceChild(newShowingText, currentShowingText);
+                        }
+                    }
+
+                    // Reapply current filter after refresh
+                    if (currentFilter !== 'all') {
+                        filterTable(currentFilter);
+                    }
+                })
+                .catch(error => {
+                    console.error('❌ Error refreshing table data:', error);
+                });
+        }
+
+        // Fallback polling function
+        function startPolling() {
+            function pollStats() {
+                fetch('/api/stats/')
+                    .then(response => response.json())
+                    .then(data => updateStats(data))
+                    .catch(error => console.error('Error polling stats:', error));
+            }
+
+            // Poll every 10 seconds when WebSocket is not available
+            setInterval(pollStats, 10000);
+            pollStats(); // Initial poll
+        }
+
+        // Add CSS for slideIn animation
+        const style = document.createElement('style');
+        style.textContent = `
+            @keyframes slideIn {
+                from { transform: translateX(100%); opacity: 0; }
+                to { transform: translateX(0); opacity: 1; }
+            }
+        `;
+        document.head.appendChild(style);
+
+        // Filter table by scan state
+        function filterTable(state) {
+            console.log('🔍 Filtering table by state:', state);
+
+            // Save current filter
+            currentFilter = state;
+
+            // Update card selection visual state
+            const cards = document.querySelectorAll('.clickable-card');
+            cards.forEach(card => card.classList.remove('active'));
+
+            if (state !== 'all') {
+                const activeCard = document.querySelector(`[data-filter="${state}"]`);
+                if (activeCard) {
+                    activeCard.classList.add('active');
+                }
+            } else {
+                const allCard = document.querySelector('[data-filter="all"]');
+                if (allCard) {
+                    allCard.classList.add('active');
+                }
+            }
+
+            // Filter table rows
+            const tableRows = document.querySelectorAll('table tbody tr');
+            let visibleCount = 0;
+
+            tableRows.forEach(row => {
+                // Skip empty state row
+                if (row.textContent.includes('No scans found')) {
+                    return;
+                }
+
+                const stateBadge = row.querySelector('.state-badge');
+                if (!stateBadge) {
+                    return;
+                }
+
+                const rowState = stateBadge.textContent.trim().toUpperCase();
+                // Extract state name, removing any emoji/icon prefixes
+                const stateNameMatch = rowState.match(/([A-Z]+)$/);
+                const actualState = stateNameMatch ? stateNameMatch[1] : rowState;
+
+                if (state === 'all' || actualState === state) {
+                    row.style.display = '';
+                    visibleCount++;
+                } else {
+                    row.style.display = 'none';
+                }
+            });
+
+            // Show/hide "no results" message
+            const tbody = document.querySelector('table tbody');
+            const noResultsRow = document.getElementById('no-results-row');
+
+            if (visibleCount === 0 && state !== 'all') {
+                // Show "no results" message
+                if (!noResultsRow) {
+                    const row = document.createElement('tr');
+                    row.id = 'no-results-row';
+                    row.innerHTML = `
+                        <td colspan="7" style="text-align: center; color: #6b7280; padding: 40px;">
+                            No ${state.toLowerCase()} scans found.
+                        </td>
+                    `;
+                    tbody.appendChild(row);
+                }
+            } else {
+                // Remove "no results" message
+                if (noResultsRow) {
+                    noResultsRow.remove();
+                }
+            }
+
+            // Update filter indicator
+            const filterIndicator = document.getElementById('filter-indicator');
+            if (filterIndicator) {
+                if (state === 'all') {
+                    filterIndicator.textContent = '';
+                } else {
+                    const stateLabels = {
+                        'CLOSED': 'Completed',
+                        'FAILED': 'Failed',
+                        'OPEN': 'In Progress',
+                        'FREE': 'Free'
+                    };
+                    filterIndicator.textContent = `(${stateLabels[state] || state} only)`;
+                }
+            }
+
+            console.log(`📊 Showing ${visibleCount} rows for filter: ${state}`);
+        }
+
+        // Edit Last Processed ID functionality
+        function toggleEditMode() {
+            const card = document.getElementById('last-processed-card');
+            const editForm = document.getElementById('edit-form');
+            const input = document.getElementById('scan-id-input');
+            const currentValue = document.getElementById('last-processed-id').textContent;
+
+            // Show edit form
+            editForm.style.display = 'block';
+            card.classList.add('editing');
+
+            // Set current value in input and focus
+            input.value = currentValue;
+            input.focus();
+            input.select();
+
+            // Add keyboard event listeners
+            input.onkeydown = function(e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    submitScanId();
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    cancelEdit();
+                }
+            };
+
+            // Prevent card click from bubbling
+            event.stopPropagation();
+        }
+
+        function cancelEdit(event) {
+            const card = document.getElementById('last-processed-card');
+            const editForm = document.getElementById('edit-form');
+
+            // Hide edit form
+            editForm.style.display = 'none';
+            card.classList.remove('editing');
+
+            if (event) {
+                event.stopPropagation();
+            }
+        }
+
+        function submitScanId(event) {
+            const input = document.getElementById('scan-id-input');
+            const newValue = parseInt(input.value);
+
+            // Validation
+            if (isNaN(newValue) || newValue < 0) {
+                showNotification('Please enter a valid scan ID (positive number)', 'error');
+                return;
+            }
+
+            console.log('🔄 Updating last processed ID to:', newValue);
+
+            // Send request to update the value
+            fetch('/api/update-last-processed-id/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': getCsrfToken()
+                },
+                body: JSON.stringify({
+                    'last_processed_id': newValue
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    // Update the display
+                    document.getElementById('last-processed-id').textContent = newValue;
+                    showNotification(`Last processed ID updated to ${newValue}`, 'success');
+
+                    // Hide edit form
+                    cancelEdit();
+                } else {
+                    showNotification(data.error || 'Failed to update last processed ID', 'error');
+                }
+            })
+            .catch(error => {
+                console.error('Error updating last processed ID:', error);
+                showNotification('Error updating last processed ID', 'error');
+            });
+
+            if (event) {
+                event.stopPropagation();
+            }
+        }
+
+        // Get CSRF token from cookies
+        function getCsrfToken() {
+            const name = 'csrftoken';
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
+        }
+
+        // Test WebSocket connection health
+        function testWebSocketConnection() {
+            console.log('🔌 Testing WebSocket connection...');
+            console.log('WebSocket state:', websocket ? websocket.readyState : 'null');
+            console.log('WebSocket ready states: CONNECTING=0, OPEN=1, CLOSING=2, CLOSED=3');
+
+            if (websocket && websocket.readyState === 1) {
+                console.log('✅ WebSocket is OPEN, sending test message...');
+                websocket.send(JSON.stringify({type: 'ping', message: 'test from browser'}));
+
+                // Also test group messaging from consumer
+                setTimeout(() => {
+                    console.log('🧪 Testing group messaging from consumer...');
+                    websocket.send(JSON.stringify({type: 'test_group'}));
+                }, 1000);
+            } else {
+                console.log('❌ WebSocket is not OPEN');
+            }
+        }
+
+
+        // Initialize WebSocket connection when page loads
+        document.addEventListener('DOMContentLoaded', function() {
+            connectWebSocket();
+
+            // Set "Total Scans" card as active by default
+            const totalCard = document.querySelector('[data-filter="all"]');
+            if (totalCard) {
+                totalCard.classList.add('active');
+            }
+        });
+    </script>
+</body>
+</html>

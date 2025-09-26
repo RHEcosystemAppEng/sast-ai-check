@@ -1,0 +1,41 @@
+# Values for sast-ai-check
+
+image:
+  repository: sast-ai-check
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+# OpenScanHub Configuration
+config:
+  oshHubUrl: "https://cov01.lab.eng.brq2.redhat.com/osh/xmlrpc"
+  batchSize: 10
+  minimumScanId: 0
+  pollInterval: 60
+  logLevel: "INFO"
+
+# Service configuration
+service:
+  type: ClusterIP
+  port: 8000
+
+serviceAccount:
+  create: true
+  automount: true
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 100m
+    memory: 128Mi
+
+# Persistence for SQLite database
+persistence:
+  enabled: true
+  size: 1Gi

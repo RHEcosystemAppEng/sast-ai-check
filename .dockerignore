@@ -1,0 +1,69 @@
+# Git files
+.git
+.gitignore
+
+# Python files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Django files
+*.log
+db.sqlite3
+db.sqlite3-journal
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Test files
+.coverage
+.pytest_cache/
+htmlcov/
+
+# Documentation
+README.md
+docs/
+
+# Demo files
+demo_with_mock_data.py
+test_scan_listener.py
+
+# Docker files (already in container)
+Dockerfile
+.dockerignore
+
